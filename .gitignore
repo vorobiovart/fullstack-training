@@ -1,0 +1,13 @@
+.DS_Store
+.idea/
+.vscode/
+.tools/
+*.log
+.env
+.env.*
+!.env.example
+backend/target/
+backend/data/
+ui/node_modules/
+ui/dist/
+ui/coverage/
