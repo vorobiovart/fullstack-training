@@ -16,15 +16,37 @@ The browser calls the Java API directly. Both pages use `/api/events/1/registrat
 - **H2** is the local SQL database. It runs inside Java and saves data in `backend/data/`. You can use PostgreSQL locally as well as in production.
 - **Flyway** runs pending [SQL migrations](backend/src/main/resources/db/migration) when the API starts. It records which scripts ran, so restarting the API won't add the sample event again.
 
-## Start locally
+## Set up your environment
 
-Open **two terminals** in the repository root. On this Mac, run the following in **each** terminal to enable the project-local Java and Node.js tools.
+You need **JDK 21** and **Node.js 24** with npm. If you already have them, skip to the version checks. The repo includes the Maven wrapper, and H2 starts with the API.
+
+On macOS with Zsh and [Homebrew](https://brew.sh/), install the [mise version manager](https://mise.jdx.dev/getting-started.html) and enable it in new terminals. Run this once per machine.
 
 ```sh
-source .tools/env.sh
+brew install mise
+echo 'eval "$(mise activate zsh)"' >> ~/.zshrc
+exec zsh -l
 ```
 
-On a fresh clone, install JDK 21 and Node.js 24 with npm instead. The Maven wrapper is included.
+From the repository root, review [mise.toml](mise.toml), then install the listed versions. Mise stores them outside the repo and selects them automatically when you enter the project.
+
+```sh
+mise trust ./mise.toml
+mise install
+```
+
+Open a new terminal in the repository root. Check that Java and its compiler report 21, Node reports v24, and npm prints a version.
+
+```sh
+java -version
+javac -version
+node -v
+npm -v
+```
+
+## Start locally
+
+Open **two terminals** in the repository root.
 
 ### Terminal 1 — Java API
 
