@@ -8,7 +8,7 @@ See the [README](README.md) to start the app.
 flowchart LR
   Static["Static host"] -->|HTML, CSS, JS| Browser["Browser · React Router"]
   Browser -->|HTTP + JSON| API["Spring Boot API"]
-  API -->|JDBC + SQL| DB[("H2 locally or PostgreSQL")]
+  API -->|JDBC + SQL| DB[("PostgreSQL")]
 ```
 
 1. React Router maps the URL to a component in [App.jsx](ui/src/App.jsx). The UI displays one seeded event with ID 1. [api.js](ui/src/api.js) holds the API address and requests.
@@ -41,14 +41,25 @@ curl http://localhost:8080/api/events/1/registrations
 - `events` stores event details including the start instant and local time zone.
 - `registrations` connects a user to an event. Its primary key is the pair `(event_id, user_id)`. This prevents duplicate signups while allowing one user to join many events. A user can supply a different public name and company for each event.
 
-From the `backend/` directory, point the backend at an empty database before starting it. Use a database role that can create tables. The H2 and PostgreSQL databases have separate data.
+### Inspect PostgreSQL independently
 
-```sh
-export DB_URL='jdbc:postgresql://localhost:5432/gather'
-export DB_USER='gather'
-export DB_PASSWORD='your-local-password'
-./mvnw spring-boot:run
+With Docker running, use `docker compose exec postgres psql -U gather -d gather` from `backend/`. This works even with the API stopped. For a desktop SQL client, use host `127.0.0.1`, port `5432`, database and username `gather`, and the `DB_PASSWORD` from `backend/.env`.
+
+Inside `psql`, use `\conninfo` to check the connection, `\dt` to list tables, `\d registrations` to see keys and columns, and `\q` to quit. After registering a test attendee, join the three tables to see how the IDs connect.
+
+```sql
+SELECT e.name AS event, r.full_name, u.email, r.registered_at
+FROM registrations AS r
+JOIN events AS e ON e.id = r.event_id
+JOIN users AS u ON u.id = r.user_id
+ORDER BY r.registered_at DESC;
 ```
+
+The API omits emails from the attendee list. This direct query uses the application's database role and can read them.
+
+On an empty volume, the PostgreSQL image creates the `gather` database. [The initialization script](backend/docker/init-role.sql) creates the non-admin `gather` role and grants permission to create tables in the public schema. Spring Boot then runs Flyway when you start the API. The scripts in `db/migration` define the application tables and seed data.
+
+Both Compose and Spring Boot read `backend/.env`. Follow [the one-time password setup](README.md#choose-local-database-passwords-once) before starting PostgreSQL. If you previously exported `DB_URL`, `DB_USER`, `DB_PASSWORD` or `POSTGRES_PASSWORD` for another database, clear those overrides before following the local setup. Changing the file alone won't update passwords in an existing database.
 
 ## Test and build
 
