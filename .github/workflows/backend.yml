@@ -3,10 +3,15 @@ name: Backend
 on:
   push:
     branches: [main]
-    paths: ['backend/**', '.github/workflows/backend.yml']
+    paths: ['backend/**', '.github/workflows/backend.yml', '.github/scripts/build_version.py']
   pull_request:
-    paths: ['backend/**', '.github/workflows/backend.yml']
+    paths: ['backend/**', '.github/workflows/backend.yml', '.github/scripts/build_version.py']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the backend image to AWS (main only)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,6 +19,8 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.build_version.outputs.version }}
     defaults:
       run:
         working-directory: backend
@@ -31,6 +38,12 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v6
+      - name: Determine backend version
+        id: build_version
+        run: |
+          version=$(python3 ../.github/scripts/build_version.py backend)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Backend build: \`$version\`" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -46,4 +59,58 @@ jobs:
           TEST_DB_USER: gather
           TEST_DB_PASSWORD: local_ci_only
       - name: Build deployment image
-        run: docker build -t gather-api .
+        env:
+          VERSION: ${{ steps.build_version.outputs.version }}
+        run: docker build -t "gather-api:$VERSION" .
+      - name: Save the built image
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+        env:
+          VERSION: ${{ steps.build_version.outputs.version }}
+        run: docker save -o "$RUNNER_TEMP/gather-api.tar" "gather-api:$VERSION"
+      - name: Pass the image to the publishing job
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gather-api-${{ steps.build_version.outputs.version }}
+          path: ${{ runner.temp }}/gather-api.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gather-api-${{ needs.verify.outputs.version }}
+      - run: docker load -i gather-api.tar
+      - name: Request temporary AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Publish the versioned image to ECR
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          REPOSITORY: ${{ vars.AWS_ECR_REPOSITORY }}
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
+          repository="$registry/${REPOSITORY:?Set AWS_ECR_REPOSITORY}"
+          image="$repository:$VERSION"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          docker tag "gather-api:$VERSION" "$image"
+          docker push "$image"
+          digest=$(aws ecr batch-get-image --repository-name "$REPOSITORY" \
+            --image-ids "imageTag=$VERSION" --query 'images[0].imageId.imageDigest' --output text)
+          [[ "$digest" == sha256:* ]] || { echo "Could not verify the published image"; exit 1; }
+          {
+            echo "### Published backend $VERSION"
+            echo "Image: \`$image\`"
+            echo
+            echo "Deploy by digest: \`$repository@$digest\`"
+          } >> "$GITHUB_STEP_SUMMARY"

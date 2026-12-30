@@ -110,4 +110,32 @@ You can skip `npm ci` after the first install until the lockfile changes. [Regis
 
 Keep the API running. Stop the UI with Ctrl+C, then run `npm run build` followed by `npm run preview` in `ui/`. Vite now serves the built files from `ui/dist/` on the same port, 5173. The browser still calls the Java API on port 8080.
 
-[More on the SQL schema, pipelines and deployment](TRAINING.md)
+## Build and publish to AWS
+
+The [UI workflow](.github/workflows/ui.yml) and [backend workflow](.github/workflows/backend.yml) test and build independently on matching pull requests and pushes to `main`. Publishing is manual. It saves a version for later deployment and leaves the live application and database unchanged.
+
+Set these **repository variables** in GitHub under **Settings → Secrets and variables → Actions → Variables**.
+
+| Variable | Value |
+| --- | --- |
+| `AWS_REGION` | Region containing the bucket and image repository |
+| `AWS_ROLE_ARN` | Amazon Resource Name of the role that trusts this repository's `main` branch |
+| `AWS_S3_ARTIFACT_BUCKET` | Private Amazon Simple Storage Service (S3) bucket name, without a path or `s3://` |
+| `AWS_ECR_REPOSITORY` | Amazon Elastic Container Registry (ECR) repository name, such as `gather-api` |
+
+1. To test authentication, run **Actions → Check AWS access → Run workflow** on `main`. Paste the role's Amazon Resource Name in the input. A blank input only generates a trust policy. This checks the role login, not upload permissions.
+2. Choose **Actions → UI** or **Actions → Backend**, select **Run workflow**, choose `main`, and check the publish box. Leave it unchecked for a build-only run. Each publish job uses temporary credentials after verification succeeds.
+3. Open the run summary for the build version and, after publishing, the archive location and checksum or image digest.
+
+The UI uploads `ui/gather-ui-<version>.zip` to S3. Its `index.html` is at the archive root. The workflow sets `VITE_API_URL=/` so the browser uses the site's own `/api/` routes. The backend pushes a Docker image tagged with its version to ECR. The image includes the Flyway migration scripts. Tests use disposable databases.
+
+### Versioning a build
+
+The UI and backend each have their own `MAJOR.MINOR.PATCH` application version. Change it when preparing a release. Use a patch for a fix, a minor version for a compatible feature, and a major version for a breaking change.
+
+- **UI** — From `ui/`, run `npm version patch --no-git-tag-version` (or use `minor` or `major`). Commit the changes to [package.json](ui/package.json) and [package-lock.json](ui/package-lock.json).
+- **Backend** — Edit the project `<version>` immediately below `<artifactId>gather-api</artifactId>` in [pom.xml](backend/pom.xml). Leave the Spring Boot parent version unchanged.
+
+The [build version script](.github/scripts/build_version.py) appends the workflow run number and the first 12 characters of the Git commit hash. For example, with application version `0.1.0` and run 57, the UI archive is `gather-ui-0.1.0-build.57-a1b2c3d4e5f6.zip`. The backend uses the same format for its Docker tag, with its own run counter.
+
+Build-only runs also count. Rebuilding run 57 on attempt 2 produces `0.1.0-build.57.2-a1b2c3d4e5f6`. Retrying only the publishing job reuses the original build and version.
