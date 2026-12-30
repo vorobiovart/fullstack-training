@@ -1,0 +1,65 @@
+name: Check AWS access
+
+on:
+  workflow_dispatch:
+    inputs:
+      role_arn:
+        description: 'Leave empty to generate the trust policy, or paste the AWS role ARN to test it'
+        required: false
+        type: string
+
+permissions:
+  id-token: write
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Generate a trust policy for this repository and branch
+        if: inputs.role_arn == ''
+        shell: python
+        run: |
+          import base64, json, os, urllib.request
+
+          env = os.environ
+          url = env["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=sts.amazonaws.com"
+          request = urllib.request.Request(url, headers={
+              "Authorization": "Bearer " + env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
+          })
+          with urllib.request.urlopen(request, timeout=15) as response:
+              payload = json.load(response)["value"].split(".")[1]
+          # Display only the subject. AWS verifies the signed token during the role test.
+          subject = json.loads(base64.urlsafe_b64decode(payload + "=="))["sub"]
+          if not subject.startswith("repo:") or not subject.endswith(":ref:refs/heads/main"):
+              raise SystemExit("Unexpected GitHub subject format. Check the repository OIDC settings.")
+          provider = "token.actions.githubusercontent.com"
+          policy = {
+              "Version": "2012-10-17",
+              "Statement": [{
+                  "Effect": "Allow",
+                  "Principal": {"Federated": f"arn:aws:iam::ACCOUNT_ID:oidc-provider/{provider}"},
+                  "Action": "sts:AssumeRoleWithWebIdentity",
+                  "Condition": {"StringEquals": {
+                      provider + ":aud": "sts.amazonaws.com",
+                      provider + ":sub": subject
+                  }}
+              }]
+          }
+          with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print("### AWS role trust policy", file=summary)
+              print("Replace `ACCOUNT_ID` with your 12-digit AWS account number.\n", file=summary)
+              print("```json", json.dumps(policy, indent=2), "```", sep="\n", file=summary)
+
+      - name: Request temporary credentials from AWS
+        if: inputs.role_arn != ''
+        uses: aws-actions/configure-aws-credentials@v6.3.3
+        with:
+          role-to-assume: ${{ inputs.role_arn }}
+          aws-region: us-east-1
+          retry-max-attempts: 2
+
+      - name: Verify the assumed role
+        if: inputs.role_arn != ''
+        run: aws sts get-caller-identity --query Arn --output text
