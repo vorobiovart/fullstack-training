@@ -3,10 +3,10 @@ name: Check AWS access
 on:
   workflow_dispatch:
     inputs:
-      role_arn:
-        description: 'Leave empty to generate the trust policy, or paste the AWS role ARN to test it'
-        required: false
-        type: string
+      generate_policy:
+        description: 'Generate a trust policy instead of testing AWS access'
+        type: boolean
+        default: false
 
 permissions:
   id-token: write
@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 3
     steps:
       - name: Generate a trust policy for this repository and branch
-        if: inputs.role_arn == ''
+        if: inputs.generate_policy
         shell: python
         run: |
           import base64, json, os, urllib.request
@@ -52,14 +52,30 @@ jobs:
               print("Replace `ACCOUNT_ID` with your 12-digit AWS account number.\n", file=summary)
               print("```json", json.dumps(policy, indent=2), "```", sep="\n", file=summary)
 
+      - name: Check the AWS repository variables
+        if: ${{ !inputs.generate_policy }}
+        shell: bash
+        env:
+          ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+          REGION: ${{ vars.AWS_REGION }}
+        run: |
+          if [[ ! "$ROLE_ARN" =~ ^arn:aws:iam::[0-9]{12}:role/([[:graph:]]+/)?[A-Za-z0-9_+=,.@-]{1,64}$ ]]; then
+            echo "::error::Set AWS_ROLE_ARN in GitHub Actions repository variables. Copy the entire ARN from AWS IAM → Roles → your role → Summary, for example arn:aws:iam::123456789012:role/MyRole"
+            exit 1
+          fi
+          if [[ -z "$REGION" ]]; then
+            echo "::error::Set AWS_REGION in GitHub Actions repository variables."
+            exit 1
+          fi
+
       - name: Request temporary credentials from AWS
-        if: inputs.role_arn != ''
-        uses: aws-actions/configure-aws-credentials@v6.3.3
+        if: ${{ !inputs.generate_policy }}
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
-          role-to-assume: ${{ inputs.role_arn }}
-          aws-region: us-east-1
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
           retry-max-attempts: 2
 
       - name: Verify the assumed role
-        if: inputs.role_arn != ''
+        if: ${{ !inputs.generate_policy }}
         run: aws sts get-caller-identity --query Arn --output text

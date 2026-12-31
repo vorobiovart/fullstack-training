@@ -123,11 +123,13 @@ Set these **repository variables** in GitHub under **Settings → Secrets and va
 | `AWS_S3_ARTIFACT_BUCKET` | Private Amazon Simple Storage Service (S3) bucket name, without a path or `s3://` |
 | `AWS_ECR_REPOSITORY` | Amazon Elastic Container Registry (ECR) repository name, such as `gather-api` |
 
-1. To test authentication, run **Actions → Check AWS access → Run workflow** on `main`. Paste the role's Amazon Resource Name in the input. A blank input only generates a trust policy. This checks the role login, not upload permissions.
+1. To test authentication, start a new **Actions → Check AWS access → Run workflow** on `main`. Leave **Generate a trust policy** unchecked. The test uses the same `AWS_ROLE_ARN` and `AWS_REGION` as both publishing workflows. A successful login confirms that GitHub can assume the role. Upload permissions are checked during publishing.
 2. Choose **Actions → UI** or **Actions → Backend**, select **Run workflow**, choose `main`, and check the publish box. Leave it unchecked for a build-only run. Each publish job uses temporary credentials after verification succeeds.
 3. Open the run summary for the build version and, after publishing, the archive location and checksum or image digest.
 
 The UI uploads `ui/gather-ui-<version>.zip` to S3. Its `index.html` is at the archive root. The workflow sets `VITE_API_URL=/` so the browser uses the site's own `/api/` routes. The backend pushes a Docker image tagged with its version to ECR. The image includes the Flyway migration scripts. Tests use disposable databases.
+
+If AWS reports `Request ARN is invalid`, open **IAM → Roles → your role → Summary** in AWS. Copy the full role ARN, including any path. It should look like `arn:aws:iam::123456789012:role/MyRole`. Paste that value alone into the `AWS_ROLE_ARN` repository variable. The provider ARN in the trust policy identifies GitHub, not the role. Start a new run after saving the variable.
 
 ### Versioning a build
 
